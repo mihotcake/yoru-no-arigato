@@ -493,19 +493,35 @@
   // ---- 瞑想・再生 ----
   var MED={jihi:{t:"慈悲の瞑想",ic:"🤍"}, kansha:{t:"感謝の瞑想",ic:"🌙"}};
   var AU={jihi:null,kansha:null}, curAu=null;
+  var SRC={}, BLOB={};
+  function setSession(){ try{ if(navigator.audioSession) navigator.audioSession.type="playback"; }catch(e){} }
   function setupAudio(){
     AU.jihi=$("#au-jihi"); AU.kansha=$("#au-kansha");
-    // iOSの新しいSafariは大きな埋め込み音声(data:)の再生に失敗することがある → Blob URLに読み替える
-    try{ if(navigator.audioSession) navigator.audioSession.type="playback"; }catch(e){}
-    [AU.jihi,AU.kansha].forEach(function(a){
-      try{
-        var s=a&&a.getAttribute("src"); if(!s||s.indexOf("data:")!==0) return;
-        var i=s.indexOf(","), mime=s.slice(5,s.indexOf(";")), bin=atob(s.slice(i+1));
-        var u=new Uint8Array(bin.length); for(var j=0;j<bin.length;j++) u[j]=bin.charCodeAt(j);
-        a.src=URL.createObjectURL(new Blob([u],{type:mime})); a.load();
-      }catch(e){}
+    setSession();
+    // 元の埋め込み音声(data:)を覚えておく。再生のたびに新しくBlob URLを作り直す（iPadで長く置いたあと古いBlobが無効になって無音になるのを防ぐ）
+    [AU.jihi,AU.kansha].forEach(function(a){ if(!a) return; SRC[a.id]=a.getAttribute("src")||"";
+      a.addEventListener("ended",function(){ var o=$("#playOrb"); o.classList.remove("playing"); o.textContent="▶"; relWake(); });
+      a.addEventListener("error",function(){ // Blobで読めなかったら元のdata:で読み直す
+        var d=SRC[a.id]; if(d && a.src!==d && a===curAu){ try{ a.src=d; a.load(); a.play().then(function(){ orbState(true); reqWake(); }).catch(function(){ orbState(false); }); }catch(e){} } });
     });
-    [AU.jihi,AU.kansha].forEach(function(a){ if(a) a.addEventListener("ended",function(){ var o=$("#playOrb"); o.classList.remove("playing"); o.textContent="▶"; relWake(); }); });
+  }
+  function prepare(a){
+    setSession(); if(!a) return;
+    a.muted=false; a.volume=1;
+    var s=SRC[a.id]; if(!s||s.indexOf("data:")!==0) return;
+    try{
+      if(BLOB[a.id]){ try{ URL.revokeObjectURL(BLOB[a.id]); }catch(e){} }
+      var i=s.indexOf(","), mime=s.slice(5,s.indexOf(";")), bin=atob(s.slice(i+1));
+      var u=new Uint8Array(bin.length); for(var j=0;j<bin.length;j++) u[j]=bin.charCodeAt(j);
+      BLOB[a.id]=URL.createObjectURL(new Blob([u],{type:mime})); a.src=BLOB[a.id]; a.load();
+    }catch(e){ try{ a.src=s; a.load(); }catch(e2){} }
+  }
+  function playNow(a){
+    var p; try{ p=a.play(); }catch(e){ p=null; }
+    if(p&&p.then){ p.then(function(){ orbState(true); reqWake(); }).catch(function(){
+        // 1回目がだめなら、元のdata:でもう一度
+        try{ a.src=SRC[a.id]; a.load(); a.play().then(function(){ orbState(true); reqWake(); }).catch(function(){ orbState(false); }); }catch(e){ orbState(false); } }); }
+    else { orbState(true); reqWake(); }
   }
   // 画面ロックで音が止まらないよう、再生中は画面を起こしたままにする（放置で寝落ちOK）
   var wakeLock=null;
@@ -518,16 +534,12 @@
     for(var k in AU){ if(AU[k] && k!==key){ try{AU[k].pause();}catch(e){} } }
     curAu=AU[key];
     show(8);
-    if(curAu){ try{ curAu.currentTime=0; }catch(e){}
-      var p=curAu.play();
-      if(p&&p.then){ p.then(function(){ orbState(true); reqWake(); }).catch(function(){ orbState(false); }); }
-      else { orbState(true); reqWake(); }
+    if(curAu){ prepare(curAu); playNow(curAu);
     } else orbState(false);
   }
   $("#playOrb").addEventListener("click",function(){
     if(!curAu){ orbState(!this.classList.contains("playing")); return; }
-    if(curAu.paused){ var p=curAu.play(); orbState(true); reqWake();
-      if(p&&p.catch) p.catch(function(){ try{ curAu.load(); curAu.play().then(function(){ orbState(true); }).catch(function(){ orbState(false); }); }catch(e){ orbState(false); } }); } else { curAu.pause(); orbState(false); relWake(); }
+    if(curAu.paused){ setSession(); if(curAu.error||!curAu.src) prepare(curAu); playNow(curAu); } else { curAu.pause(); orbState(false); relWake(); }
   });
   $("#sleepBtn").addEventListener("click",function(){ $("#sleep").classList.add("show"); });
   $("#sleep").addEventListener("click",function(){ this.classList.remove("show"); });
