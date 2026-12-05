@@ -510,9 +510,16 @@
       a.addEventListener("ended",function(){ orbState(false); relWake(); showTime(a); });
       a.addEventListener("timeupdate",function(){ if(a===curAu) showTime(a); });
       a.addEventListener("error",function(){ if(a===curAu && !a.dataset.fb){ useBackup(a); a.play().then(function(){ orbState(true); reqWake(); }).catch(function(){ orbState(false); hint(); }); } });
+      // 2026/12/5：iPad側（スクリーンタイム・ほかのアプリの音・通信）で止められたら、ボタンの表示を実際に合わせる
+      a.addEventListener("pause",function(){ if(a===curAu && !a.ended){ orbState(false); relWake(); } });
+      a.addEventListener("playing",function(){ if(a===curAu){ orbState(true); reqWake(); } });
+      // 通信が詰まって10秒以上進まないときは、その位置から読み直して続きを流す
+      a.addEventListener("waiting",function(){ if(a!==curAu) return; var t0=a.currentTime; clearTimeout(a._st);
+        a._st=setTimeout(function(){ if(a===curAu && !a.paused && !a.ended && a.currentTime<=t0+0.5){ var t=a.currentTime; a.addEventListener("loadedmetadata",function(){ try{ a.currentTime=t; }catch(e){} },{once:true}); a.load(); a.play().catch(function(){}); } },10000); });
     });
   }
-  function useBackup(a){ var d=$("#d-"+a.id); if(!d) return; a.dataset.fb="1"; a.src=d.textContent.trim(); a.load(); }
+  function useBackup(a){ var d=$("#d-"+a.id); if(!d) return; var t=a.currentTime||0; a.dataset.fb="1"; a.src=d.textContent.trim(); a.load();
+    if(t>1) a.addEventListener("loadedmetadata",function(){ try{ a.currentTime=t; }catch(e){} },{once:true}); } // 途中で切れても続きから
   function fmt(t){ t=Math.floor(t||0); return Math.floor(t/60)+":"+("0"+(t%60)).slice(-2); }
   function showTime(a){ var el=$("#playTime"); if(el) el.textContent=fmt(a.currentTime)+(isFinite(a.duration)?" / "+fmt(a.duration):""); }
   function hint(){ var el=$("#playHint"); if(el) el.style.display="block"; }
